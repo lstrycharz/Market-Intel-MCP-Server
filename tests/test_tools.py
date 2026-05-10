@@ -5,7 +5,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from cache import Cache
-from mcp_server import LSR_URL, _list_casinos_handler
+from mcp_server import LSR_URL, _list_casinos_handler, _recent_news_handler
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 
@@ -15,6 +15,11 @@ def lsr_markdown() -> str:
     return json.loads((FIXTURES / "legalsportsreport_directory.json").read_text())[
         "results"
     ][0]["raw_content"]
+
+
+@pytest.fixture
+def search_response() -> dict:
+    return json.loads((FIXTURES / "search_sweepstakes_news.json").read_text())
 
 
 @pytest.fixture
@@ -76,6 +81,45 @@ async def test_list_casinos_state_filter_normalizes_input(
     )
     payload = json.loads(raw)
     assert payload["count"] >= 30
+
+
+async def test_recent_news_returns_valid_json_with_expected_shape(
+    tmp_path: Path, search_response: dict
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    tavily = MagicMock()
+    tavily.search = MagicMock(return_value=search_response)
+
+    raw = await _recent_news_handler(
+        cache=cache, tavily=tavily, query="sweepstakes casino", days_back=7
+    )
+    payload = json.loads(raw)
+
+    assert "items" in payload
+    assert "count" in payload
+    assert "from_cache" in payload
+    assert "warning" in payload
+    assert payload["count"] == len(payload["items"])
+    assert payload["count"] >= 1
+    for item in payload["items"]:
+        assert "title" in item
+        assert "url" in item
+        assert "snippet" in item
+        assert "score" in item
+
+
+async def test_recent_news_handles_quota_failure_with_no_cache(
+    tmp_path: Path,
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    failing = MagicMock()
+    failing.search = MagicMock(side_effect=Exception("quota exceeded"))
+
+    raw = await _recent_news_handler(
+        cache=cache, tavily=failing, query="x", days_back=7
+    )
+    payload = json.loads(raw)
+    assert "error" in payload
 
 
 async def test_list_casinos_surfaces_stale_warning_in_payload(

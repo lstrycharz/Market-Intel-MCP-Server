@@ -11,15 +11,17 @@ Tier-2 web search will be added in Slice 2.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any, Protocol
 
 from cache import Cache
-from models import Casino
+from models import Casino, NewsItem
 
 
 class TavilyClientProtocol(Protocol):
     def extract(self, urls: list[str], **kwargs: object) -> dict: ...
+    def search(self, query: str, **kwargs: object) -> dict: ...
 
 
 class SourceError(Exception):
@@ -28,6 +30,9 @@ class SourceError(Exception):
 
 # How long a directory page is considered fresh in the cache.
 DIRECTORY_TTL_SECONDS = 24 * 60 * 60
+
+# News searches are time-sensitive but expensive; cache briefly to absorb repeats.
+NEWS_TTL_SECONDS = 60 * 60
 
 
 # Slugs that appear in the LSR directory navigation but are not casinos.
@@ -164,3 +169,85 @@ async def get_directory_casinos(
         "from_cache": False,
         "warning": None,
     }
+
+
+# --- Tier 2: web search via Tavily ---
+
+
+async def search_web(
+    *,
+    query: str,
+    days_back: int,
+    tavily_client: TavilyClientProtocol,
+) -> list[NewsItem]:
+    """Call Tavily /search and parse results into ``NewsItem``.
+
+    Raises ``SourceError`` if Tavily errors out (quota, auth, network).
+    """
+    try:
+        response = tavily_client.search(
+            query=query,
+            days=days_back,
+            topic="news",
+            max_results=10,
+            include_raw_content=False,
+        )
+    except Exception as exc:  # tavily client raises bare Exception subclasses
+        raise SourceError(f"Tavily search failed for {query!r}: {exc}") from exc
+
+    return [_news_item_from_result(r) for r in (response.get("results") or [])]
+
+
+def _news_item_from_result(r: dict) -> NewsItem:
+    return NewsItem(
+        title=r.get("title", "") or "",
+        url=r.get("url", "") or "",
+        snippet=r.get("content", "") or "",
+        published_date=r.get("published_date"),
+        score=float(r.get("score") or 0.0),
+    )
+
+
+def _news_cache_key(query: str, days_back: int) -> str:
+    return f"news::{days_back}::{query.strip().lower()}"
+
+
+async def get_recent_news_items(
+    *,
+    cache: Cache,
+    tavily_client: TavilyClientProtocol,
+    query: str,
+    days_back: int,
+) -> tuple[list[NewsItem], dict[str, Any]]:
+    """Cache + search + stale-fallback for news queries.
+
+    Cached value is the raw JSON list of NewsItem dicts so we can rehydrate
+    without another Tavily call.
+    """
+    key = _news_cache_key(query, days_back)
+    entry = cache.get(key)
+
+    if entry is not None and entry.is_fresh:
+        items = [NewsItem(**item) for item in json.loads(entry.value)]
+        return items, {"from_cache": True, "warning": None}
+
+    try:
+        items = await search_web(
+            query=query, days_back=days_back, tavily_client=tavily_client
+        )
+    except SourceError:
+        if entry is None:
+            raise
+        items = [NewsItem(**item) for item in json.loads(entry.value)]
+        warning = (
+            f"Search unavailable; returning stale results "
+            f"({int(entry.age_seconds)}s old)."
+        )
+        return items, {"from_cache": True, "warning": warning}
+
+    cache.set(
+        key,
+        json.dumps([i.to_dict() for i in items]),
+        ttl_seconds=NEWS_TTL_SECONDS,
+    )
+    return items, {"from_cache": False, "warning": None}

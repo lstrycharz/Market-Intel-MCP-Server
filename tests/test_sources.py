@@ -9,7 +9,9 @@ from sources import (
     SourceError,
     extract_directory,
     get_directory_casinos,
+    get_recent_news_items,
     parse_directory,
+    search_web,
 )
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
@@ -183,3 +185,144 @@ async def test_get_directory_casinos_raises_when_no_cache_and_fetch_fails(
         await get_directory_casinos(
             cache=cache, tavily_client=tavily, url=LSR_URL, source="legalsportsreport"
         )
+
+
+# --- search_web: Tavily /search wrapper ---
+
+
+@pytest.fixture
+def search_response() -> dict:
+    return json.loads((FIXTURES / "search_sweepstakes_news.json").read_text())
+
+
+def _tavily_search_returning(payload: dict) -> MagicMock:
+    client = MagicMock()
+    client.search = MagicMock(return_value=payload)
+    return client
+
+
+async def test_search_web_calls_tavily_with_news_topic_and_days(
+    search_response: dict,
+) -> None:
+    client = _tavily_search_returning(search_response)
+    await search_web(
+        query="sweepstakes casino", days_back=7, tavily_client=client
+    )
+    client.search.assert_called_once()
+    kwargs = client.search.call_args.kwargs
+    assert kwargs["query"] == "sweepstakes casino"
+    assert kwargs["days"] == 7
+    assert kwargs["topic"] == "news"
+
+
+async def test_search_web_returns_news_items(search_response: dict) -> None:
+    client = _tavily_search_returning(search_response)
+    items = await search_web(
+        query="sweepstakes casino", days_back=7, tavily_client=client
+    )
+    assert len(items) >= 1
+    first = items[0]
+    assert first.title
+    assert first.url.startswith("http")
+    assert first.snippet
+    # score is required and numeric
+    assert isinstance(first.score, float)
+
+
+async def test_search_web_returns_empty_list_when_no_results() -> None:
+    client = _tavily_search_returning({"results": []})
+    items = await search_web(
+        query="x", days_back=7, tavily_client=client
+    )
+    assert items == []
+
+
+async def test_search_web_raises_on_quota_or_auth_error() -> None:
+    client = MagicMock()
+    client.search = MagicMock(side_effect=Exception("quota exceeded"))
+    with pytest.raises(SourceError):
+        await search_web(
+            query="x", days_back=7, tavily_client=client
+        )
+
+
+# --- get_recent_news_items: cache + search + stale-fallback ---
+
+
+async def test_get_recent_news_items_caches_on_miss(
+    tmp_path: Path, search_response: dict
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    client = _tavily_search_returning(search_response)
+
+    items, meta = await get_recent_news_items(
+        cache=cache, tavily_client=client, query="sweepstakes casino", days_back=7
+    )
+
+    assert len(items) >= 1
+    assert meta["from_cache"] is False
+    assert meta["warning"] is None
+    client.search.assert_called_once()
+
+
+async def test_get_recent_news_items_returns_cache_when_fresh(
+    tmp_path: Path, search_response: dict
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    client = _tavily_search_returning(search_response)
+
+    await get_recent_news_items(
+        cache=cache, tavily_client=client, query="sweepstakes casino", days_back=7
+    )
+    client.search.reset_mock()
+    items, meta = await get_recent_news_items(
+        cache=cache, tavily_client=client, query="sweepstakes casino", days_back=7
+    )
+
+    assert len(items) >= 1
+    assert meta["from_cache"] is True
+    client.search.assert_not_called()
+
+
+async def test_get_recent_news_items_caches_per_query_and_window(
+    tmp_path: Path, search_response: dict
+) -> None:
+    """Different queries (or different time windows) must not share cache entries."""
+    cache = Cache(db_path=tmp_path / "c.db")
+    client = _tavily_search_returning(search_response)
+
+    await get_recent_news_items(
+        cache=cache, tavily_client=client, query="alpha", days_back=7
+    )
+    await get_recent_news_items(
+        cache=cache, tavily_client=client, query="beta", days_back=7
+    )
+    await get_recent_news_items(
+        cache=cache, tavily_client=client, query="alpha", days_back=14
+    )
+    assert client.search.call_count == 3
+
+
+async def test_get_recent_news_items_stale_fallback(
+    tmp_path: Path, search_response: dict
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    # Seed stale via real call first.
+    seeded_client = _tavily_search_returning(search_response)
+    await get_recent_news_items(
+        cache=cache, tavily_client=seeded_client, query="alpha", days_back=7
+    )
+    # Force stale by writing entry with ttl=0.
+    # (Easier: re-set the cache key with a 0-second TTL.)
+    from sources import _news_cache_key
+
+    cache.set(_news_cache_key("alpha", 7), cache.get(_news_cache_key("alpha", 7)).value, ttl_seconds=0)
+
+    failing = MagicMock()
+    failing.search = MagicMock(side_effect=Exception("quota exceeded"))
+    items, meta = await get_recent_news_items(
+        cache=cache, tavily_client=failing, query="alpha", days_back=7
+    )
+    assert len(items) >= 1
+    assert meta["from_cache"] is True
+    assert meta["warning"] and "stale" in meta["warning"].lower()

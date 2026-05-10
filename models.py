@@ -17,3 +17,21 @@ class Casino:
 
     def to_dict(self) -> dict[str, object]:
         return {"name": self.name, "states": self.states, "url": self.url}
+
+
+@dataclass(frozen=True)
+class NewsItem:
+    title: str
+    url: str
+    snippet: str
+    published_date: str | None
+    score: float
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "title": self.title,
+            "url": self.url,
+            "snippet": self.snippet,
+            "published_date": self.published_date,
+            "score": self.score,
+        }

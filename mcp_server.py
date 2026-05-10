@@ -17,7 +17,12 @@ from mcp.server.streamable_http import TransportSecuritySettings
 from tavily import TavilyClient
 
 from cache import Cache
-from sources import SourceError, TavilyClientProtocol, get_directory_casinos
+from sources import (
+    SourceError,
+    TavilyClientProtocol,
+    get_directory_casinos,
+    get_recent_news_items,
+)
 
 # Load .env at import time so both stdio and HTTP entry points see env vars
 # without each having to remember to call load_dotenv().
@@ -63,6 +68,39 @@ async def _list_casinos_handler(
     )
 
 
+async def _recent_news_handler(
+    *,
+    cache: Cache,
+    tavily: TavilyClientProtocol,
+    query: str,
+    days_back: int,
+) -> str:
+    """Return news items for ``query`` over the past ``days_back`` days."""
+    # Always scope queries to the sweepstakes domain so callers don't have to.
+    scoped_query = query if "sweepstakes" in query.lower() else f"{query} sweepstakes casino"
+
+    try:
+        items, meta = await get_recent_news_items(
+            cache=cache,
+            tavily_client=tavily,
+            query=scoped_query,
+            days_back=days_back,
+        )
+    except SourceError as exc:
+        return json.dumps(
+            {"error": f"Search unavailable and no cached data: {exc}"}
+        )
+
+    return json.dumps(
+        {
+            "items": [i.to_dict() for i in items],
+            "count": len(items),
+            "from_cache": meta["from_cache"],
+            "warning": meta["warning"],
+        }
+    )
+
+
 def build_app(*, cache: Cache, tavily: TavilyClientProtocol) -> FastMCP:
     # DNS rebinding protection guards local MCP servers against malicious
     # websites pivoting through a user's browser. This server is public, has
@@ -94,6 +132,23 @@ def build_app(*, cache: Cache, tavily: TavilyClientProtocol) -> FastMCP:
                 callers don't see an empty result while state data is sparse.
         """
         return await _list_casinos_handler(cache=cache, tavily=tavily, state=state)
+
+    @mcp.tool()
+    async def get_recent_news(query: str, days_back: int = 7) -> str:
+        """Search recent iGaming press for sweepstakes-casino news.
+
+        Returns up to 10 ranked news results from the last ``days_back`` days.
+        The query is automatically scoped to the sweepstakes-casino domain if
+        it isn't already, so callers can pass natural-language queries like
+        "VGW lawsuit" or "Stake.us promo".
+
+        Args:
+            query: Natural-language news query.
+            days_back: How many days back to search (default 7, max practical 30).
+        """
+        return await _recent_news_handler(
+            cache=cache, tavily=tavily, query=query, days_back=days_back
+        )
 
     return mcp
 
