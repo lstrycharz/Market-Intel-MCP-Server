@@ -1,60 +1,82 @@
-# MktIntelMCP — Sweepstakes Casino Market Intelligence MCP Server
+# Market Intel MCP Server
 
-An [MCP](https://modelcontextprotocol.io) server that gives any AI agent
-expert knowledge of the US sweepstakes casino market: which casinos exist,
-which states they operate in, current promotions, recent regulatory news,
-and side-by-side comparisons. Free, public, no API key required to use it.
+**What it is, in one sentence:** a free service that gives AI assistants like
+Claude up-to-date knowledge about online sweepstakes casinos in the US — so
+when you ask Claude about them, you get current, accurate answers instead of
+"I don't have information past my training date."
 
-**Public URL:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
+## What problem this solves
 
-## What it does
+If you ask a regular AI assistant something like *"Which sweepstakes casinos
+can people in Texas use right now?"* or *"What promo is Stake.us running this
+week?"*, it won't know. Those answers change every week, and the AI's
+knowledge has a cut-off date.
 
-5 tools:
+This server fixes that. It connects to the live web, pulls together data
+from five trusted sweepstakes-casino directories, and hands a clean answer
+back to the AI. The AI then uses that information to answer you properly,
+with sources and dates.
 
-- **`list_sweeps_casinos(state?)`** — the merged list of 100+ active US
-  sweepstakes casinos, deduplicated across 5 source directories.
-- **`check_state_availability(state)`** — current legality of sweepstakes
-  casinos in a US state, with citations to recent coverage.
-- **`get_casino_promotions(casino_name)`** — current sign-up bonuses and
-  promos for a specific casino. Fuzzy-matches the name and suggests
-  alternatives if it doesn't recognize one.
-- **`compare_casinos(casino_a, casino_b)`** — recent web coverage for two
-  casinos, side by side.
-- **`get_recent_news(query, days_back?)`** — recent iGaming news scoped
-  to the sweepstakes-casino domain.
+It works with any AI tool that supports the **Model Context Protocol** (MCP)
+— Claude Desktop, Claude Code, Cursor, and others. You don't need to know
+what MCP is to use it. You just paste a URL into the AI's settings and it
+"just works."
 
-3 reference resources (markdown documents the agent can read):
+## What you can ask once it's connected
 
-- US state regulatory status
-- Sweepstakes mechanics glossary (Gold Coins, Sweeps Coins, AMOE, etc.)
-- Player archetypes
+- *"List the sweepstakes casinos available in the US. How many are there?"*
+- *"Is it legal to play sweepstakes casinos in California right now?"*
+- *"What promotions is McLuck running?"*
+- *"Compare Stake.us and Pulsz — what are people saying about each?"*
+- *"Any sweepstakes-casino regulation news in the last week?"*
 
-## Quick start — connect to Claude in 30 seconds
+The AI gets:
 
-### Claude Code (CLI)
+- A merged list of **100+ active US sweepstakes casinos**
+- The **current legal status** of sweepstakes in any US state, with
+  citations to recent news
+- Live **promotions and bonus offers** for any casino in the list
+- **Side-by-side comparisons** of two casinos using recent reviews
+- Recent **iGaming news** scoped to sweepstakes specifically
+- Three reference documents (state legality summary, vocabulary glossary,
+  and player archetypes) the AI can read for background context
+
+## How to use the public instance — 30 seconds
+
+A working copy of this server is already running. You can connect to it
+right now, for free, without setting anything up on your end.
+
+**Public URL to use:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
+
+### Claude Code (terminal)
+
+Run this once at your terminal prompt:
 
 ```bash
 claude mcp add --transport http mktintel https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp
 ```
 
-Then start a new Claude Code session and try:
+Then in any new Claude Code session, ask any of the example questions above.
+Claude will call the tools automatically.
 
-> *"Use mktintel to list current US sweepstakes casinos. How many are there?"*
+### Claude Desktop (newer versions)
 
-### Claude Desktop (modern versions with Connectors)
+1. Open Claude Desktop, click your profile icon, choose **Settings**.
+2. Find **Connectors** in the sidebar (sometimes called "Integrations").
+3. Click **Add custom connector**.
+4. Fill in:
+   - **Name:** `mktintel`
+   - **URL:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
+5. Save. Restart Claude Desktop if asked.
 
-1. Open **Claude Desktop → Settings → Connectors**.
-2. Click **Add custom connector**.
-3. **Name:** `mktintel`
-4. **URL:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
-5. Save and restart Claude Desktop if asked.
+### Claude Desktop (older versions, no Connectors UI)
 
-### Claude Desktop (older versions, config-file based)
+Open the config file (create it if it doesn't exist):
+- **Mac:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
 
-Edit `~/Library/Application Support/Claude/claude_desktop_config.json`
-(macOS) or `%APPDATA%\Claude\claude_desktop_config.json` (Windows). If
-the file doesn't exist, create it. If it has other MCP servers, merge
-rather than overwrite.
+Paste this in. If you already have other servers in the file, merge — don't
+overwrite the whole thing.
 
 ```json
 {
@@ -71,110 +93,152 @@ rather than overwrite.
 }
 ```
 
-Fully quit Claude Desktop (Cmd+Q on macOS) and reopen.
+Quit Claude Desktop completely (Cmd+Q on Mac) and reopen it.
 
-### Cursor
+### How to confirm it's connected
 
-Open **Settings → MCP** and add a new server with the URL above.
+In Claude, type `/mcp` (or look for a plug/tools icon in the message area).
+You should see `mktintel` listed with 5 tools connected. Then just ask one
+of the example questions.
 
-## Example prompts
+---
 
-> *"Which sweepstakes casinos can a player in Texas use right now? Check the
-> legal status while you're at it."*
+## Want to run your own copy?
 
-> *"Compare Stake.us and McLuck Casino — recent reviews and regulatory
-> coverage."*
+You'd want to do this if you want to:
+- Modify the tools or add new ones
+- Use a different cache strategy
+- Run it on your own infrastructure
+- Not depend on someone else's free Tavily quota
 
-> *"What promos are running at Wow Vegas this week?"*
+### What you'll need
 
-> *"Has Iowa or Oklahoma passed any sweepstakes legislation in the last 30
-> days?"*
+| | What | Why | Cost |
+|---|---|---|---|
+| 1 | **Python 3.13** (3.12 also works) | To run the server | Free |
+| 2 | **A Tavily API key** | The server uses Tavily to fetch web pages and search the web. Get a free one at [tavily.com](https://tavily.com). | Free up to 1000 searches/month. This server uses ~10% of that with normal use. |
+| 3 | **Somewhere to host it** (optional) | If you only want to use it on your own machine with Claude Desktop, you can skip hosting and run it locally. If you want to expose it to other AI tools or share it, you'll need a host. | Modal has $30/month free credit. The whole thing runs on that. |
+| 4 | **A Modal account** (only if hosting) | Free signup at [modal.com](https://modal.com). | Free tier covers this server. |
 
-## Run it locally instead
+You do **not** need any other API keys or paid services.
 
-Useful if you want to modify it or avoid the deployed instance.
-
-**Prerequisites:**
-- Python 3.13 (3.12 also works)
-- A free [Tavily API key](https://tavily.com) (1000 searches/month)
+### Step 1 — Get the code
 
 ```bash
-git clone <this-repo>
-cd MktIntelMCP
-
-# Python 3.13 venv
-python3.13 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-
-# Configure
-cp .env.example .env
-# Open .env and paste your TAVILY_API_KEY
-
-# Run for Claude Desktop (stdio transport)
-.venv/bin/python mcp_server.py --transport stdio
-
-# Or run as HTTP (for testing)
-.venv/bin/python mcp_server.py --transport http
+git clone https://github.com/<your-user>/Market-Intel-MCP-Server.git
+cd Market-Intel-MCP-Server
 ```
 
-For local Claude Desktop, point at the stdio binary:
+### Step 2 — Set up a Python environment
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+```
+
+### Step 3 — Add your Tavily API key
+
+```bash
+cp .env.example .env
+```
+
+Open `.env` in any text editor and paste your Tavily key after `TAVILY_API_KEY=`.
+The file is already in `.gitignore`, so your key won't be committed if you
+share your changes.
+
+### Step 4a — Use it locally with Claude Desktop (easiest)
+
+Add this to your Claude Desktop config (paths from the section above), with
+absolute paths to your installation:
 
 ```json
 {
   "mcpServers": {
     "mktintel-local": {
-      "command": "/absolute/path/to/MktIntelMCP/.venv/bin/python",
-      "args": ["/absolute/path/to/MktIntelMCP/mcp_server.py", "--transport", "stdio"]
+      "command": "/absolute/path/to/Market-Intel-MCP-Server/.venv/bin/python",
+      "args": [
+        "/absolute/path/to/Market-Intel-MCP-Server/mcp_server.py",
+        "--transport",
+        "stdio"
+      ]
     }
   }
 }
 ```
 
-## How it works under the hood
+Restart Claude Desktop. Done.
 
-- **Data sources.** 5 public sweepstakes-casino directories
-  (legalsportsreport.com, covers.com, next.io, deadspin.com,
-  topsweepstakescasinos.eu.com) extracted via the Tavily `/extract`
-  endpoint and merged with canonical-name deduplication.
-- **Web search.** Tavily `/search` for legality, promotions, news, and
-  reviews. Different cache TTLs per data type (legality 24h, promos 6h,
-  reviews 7d, news 1h).
-- **Cache.** SQLite. Persists across container restarts on a Modal
-  Volume. If a source goes down, stale cache is returned with a clearly
-  marked warning instead of an error.
-- **Deployment.** Modal serverless ASGI app. Scales to zero when idle.
-  Stateless HTTP MCP transport so requests can land on any container.
+### Step 4b — Deploy it as a public URL (optional)
 
-See `mcp_server.py` and `sources.py` for the surface. Each module is
-small and intentionally readable end to end.
+Use this path if you want to share your instance, or if your AI tool needs an
+HTTP URL instead of a local process.
 
-## Run the tests
+```bash
+# Authenticate with Modal (one-time, opens a browser)
+.venv/bin/modal token new
+
+# Store your Tavily key as a Modal secret so it never appears in code
+.venv/bin/modal secret create mktintelmcp-tavily TAVILY_API_KEY=$(grep '^TAVILY_API_KEY=' .env | cut -d= -f2-)
+
+# Deploy
+.venv/bin/modal deploy modal_app.py
+```
+
+You'll get back a public HTTPS URL like
+`https://<your-user>--mktintelmcp-mcp-http.modal.run`. Use it in place of
+the public URL above in any of the Claude Desktop / Claude Code setup steps.
+
+### Run the tests
 
 ```bash
 .venv/bin/pytest
 ```
 
-68 tests, all offline (using recorded Tavily fixtures in `fixtures/`).
-TDD: every behavior has a test.
+68 tests, all run offline using recorded fixtures. No live network needed.
+
+---
+
+## What's under the hood (technical summary)
+
+- **5 data sources** scraped via Tavily's `/extract` endpoint and merged
+  with canonical-name deduplication:
+  [legalsportsreport.com](https://www.legalsportsreport.com/sweepstakes-casinos/),
+  [covers.com](https://www.covers.com/casino/sweepstakes),
+  [next.io](https://next.io/sweepstakes-casinos-us/),
+  [deadspin.com](https://deadspin.com/sweepstakes-casinos/),
+  [topsweepstakescasinos.eu.com](https://topsweepstakescasinos.eu.com/).
+- **Web search** via Tavily's `/search` endpoint, with topic-appropriate
+  cache TTLs (legality 24h, promotions 6h, news 1h, reviews 7d).
+- **SQLite cache** with stale-fallback. If a source goes down, the tool
+  returns the last-known data with a clearly marked warning rather than
+  erroring out.
+- **FastMCP** (the official Python MCP SDK) over the Streamable HTTP
+  transport for remote use, stdio for local Claude Desktop use, both
+  served from the same `mcp_server.py` with a `--transport` flag.
+- **Modal** for serverless deployment. Scales to zero when idle, cache
+  persists on a Modal Volume across container restarts.
+
+Read [`mcp_server.py`](mcp_server.py) and [`sources.py`](sources.py) for the
+whole surface — each module is intentionally small and readable end to end.
 
 ## Troubleshooting
 
-**"I added the server but Claude doesn't see any tools."**
-Fully restart the client. Closing the window isn't enough on macOS —
-use Cmd+Q.
+**Claude doesn't see any tools after I added the server.**
+Fully restart the client. Closing the window isn't enough on macOS — use
+Cmd+Q.
 
-**"Tools are listed but calls time out."**
-The first call after the Modal container has scaled to zero takes
-1–2s to wake up. Subsequent calls are fast.
+**Tools are listed but the first call takes a few seconds.**
+The host container scales to zero when idle. First call wakes it up
+(~1–2 seconds). Subsequent calls are fast.
 
-**"`get_casino_promotions` says it doesn't recognize my casino."**
+**`get_casino_promotions` says it doesn't recognize my casino.**
 The directory has 100+ casinos but isn't exhaustive. The tool returns
-fuzzy-matched suggestions; pick one that looks closest, or call
-`list_sweeps_casinos` first to browse.
+fuzzy-matched suggestions when it can't find an exact match; pick the
+closest one, or call `list_sweeps_casinos` to browse.
 
-**"Results say `warning: data is N hours old, source unavailable`."**
-A directory source is down. The cache fallback kept the tool working
-rather than 5xx-ing. Retry later for fresh data.
+**Results show `warning: data is N hours old, source unavailable`.**
+A data source is down. The cache fallback kept the tool working rather
+than erroring. Retry later for fresh data.
 
 ## License
 
@@ -182,6 +246,5 @@ MIT. Use it however you like.
 
 ## Credits
 
-Built as part of an iGaming domain skill-building project. Sources are
-public sweepstakes-casino directory pages, accessed via
-[Tavily](https://tavily.com) and deployed on [Modal](https://modal.com).
+Built with [Tavily](https://tavily.com), [Modal](https://modal.com), and the
+official [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk).
