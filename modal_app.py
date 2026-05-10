@@ -19,6 +19,10 @@ image = (
     modal.Image.debian_slim(python_version="3.13")
     .pip_install_from_requirements("requirements.txt")
     .add_local_python_source("mcp_server", "sources", "cache", "models")
+    # Static markdown resources live next to mcp_server.py in the container so
+    # `Path(__file__).parent / "resources"` resolves the same locally and on
+    # Modal. add_local_python_source places mcp_server.py at /root/mcp_server.py.
+    .add_local_dir("./resources", remote_path="/root/resources")
 )
 
 # Persistent SQLite cache across container restarts.

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+from pathlib import Path
 
 from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
@@ -38,6 +39,52 @@ load_dotenv()
 # continue to work; the live tool now aggregates across DIRECTORY_SOURCES.
 LSR_URL = DIRECTORY_SOURCES["legalsportsreport"]
 DEFAULT_DB_PATH = "cache.db"
+
+# --- Static markdown resources ---
+# The 3 reference docs surfaced via the MCP resource API. Located alongside
+# this file so they ship with the Python package whether running locally or
+# from a Modal container.
+_RESOURCES_DIR = Path(__file__).parent / "resources"
+RESOURCES: dict[str, dict[str, str]] = {
+    "state-regulations": {
+        "uri": "resource://docs/state-regulations",
+        "name": "US Sweepstakes Casino Regulatory Status",
+        "filename": "state-regulations.md",
+        "description": (
+            "Snapshot of US state-by-state sweepstakes legality. Use to ground "
+            "answers about whether sweepstakes casinos can operate or pay out "
+            "in a given state."
+        ),
+    },
+    "glossary": {
+        "uri": "resource://docs/glossary",
+        "name": "Sweepstakes Casino Glossary",
+        "filename": "glossary.md",
+        "description": (
+            "Vocabulary reference (Gold Coins, Sweeps Coins, AMOE, playthrough, "
+            "operators, bonus types). Use when interpreting directory listings, "
+            "promo descriptions, or player questions."
+        ),
+    },
+    "icp-archetypes": {
+        "uri": "resource://docs/icp-archetypes",
+        "name": "Sweepstakes Player Archetypes",
+        "filename": "icp-archetypes.md",
+        "description": (
+            "Player segment archetypes (Casual, Bonus Hunter, Daily Grinder, "
+            "Whale, Skeptical Newcomer). Use to ground recommendations and "
+            "operator strategy analysis."
+        ),
+    },
+}
+
+
+def _load_resource(slug: str) -> str:
+    """Read the markdown content of a registered resource by slug."""
+    if slug not in RESOURCES:
+        raise KeyError(f"Unknown resource: {slug}")
+    path = _RESOURCES_DIR / RESOURCES[slug]["filename"]
+    return path.read_text(encoding="utf-8")
 
 
 async def _list_casinos_handler(
@@ -381,6 +428,35 @@ def build_app(*, cache: Cache, tavily: TavilyClientProtocol) -> FastMCP:
         return await _compare_casinos_handler(
             cache=cache, tavily=tavily, casino_a=casino_a, casino_b=casino_b
         )
+
+    # Static markdown resources. Each is registered with a stable URI so MCP
+    # clients can pull them as context (Claude Desktop's "Add from MCP" UI).
+    @mcp.resource(
+        RESOURCES["state-regulations"]["uri"],
+        name=RESOURCES["state-regulations"]["name"],
+        description=RESOURCES["state-regulations"]["description"],
+        mime_type="text/markdown",
+    )
+    def state_regulations_resource() -> str:
+        return _load_resource("state-regulations")
+
+    @mcp.resource(
+        RESOURCES["glossary"]["uri"],
+        name=RESOURCES["glossary"]["name"],
+        description=RESOURCES["glossary"]["description"],
+        mime_type="text/markdown",
+    )
+    def glossary_resource() -> str:
+        return _load_resource("glossary")
+
+    @mcp.resource(
+        RESOURCES["icp-archetypes"]["uri"],
+        name=RESOURCES["icp-archetypes"]["name"],
+        description=RESOURCES["icp-archetypes"]["description"],
+        mime_type="text/markdown",
+    )
+    def icp_archetypes_resource() -> str:
+        return _load_resource("icp-archetypes")
 
     @mcp.tool()
     async def get_recent_news(query: str, days_back: int = 7) -> str:

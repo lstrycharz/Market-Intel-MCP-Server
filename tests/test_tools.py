@@ -6,9 +6,11 @@ import pytest
 
 from cache import Cache
 from mcp_server import (
+    RESOURCES,
     _check_state_handler,
     _compare_casinos_handler,
     _list_casinos_handler,
+    _load_resource,
     _promotions_handler,
     _recent_news_handler,
 )
@@ -169,6 +171,34 @@ async def test_list_casinos_surfaces_stale_warning_in_payload(
     assert "stale" in payload["warning"].lower()
 
 
+# --- Resources (Slice 4) ---
+
+
+@pytest.mark.parametrize("slug", ["state-regulations", "glossary", "icp-archetypes"])
+def test_resource_loads_substantive_content(slug: str) -> None:
+    content = _load_resource(slug)
+    # Each resource should be a non-trivial markdown file with a heading.
+    assert content.startswith("#")
+    assert len(content) > 500
+    # Frequently-referenced terms must appear, so the LLM can ground answers.
+    if slug == "glossary":
+        assert "Sweeps Coins" in content
+        assert "AMOE" in content
+    if slug == "state-regulations":
+        assert "California" in content or "Washington" in content
+    if slug == "icp-archetypes":
+        assert "Whale" in content or "Casual" in content
+
+
+def test_resources_registry_exposes_three_resources() -> None:
+    assert set(RESOURCES) == {"state-regulations", "glossary", "icp-archetypes"}
+
+
+def test_loading_unknown_resource_raises() -> None:
+    with pytest.raises(KeyError):
+        _load_resource("does-not-exist")
+
+
 # --- Slice 3 tools: state availability, promotions, compare ---
 
 
@@ -273,6 +303,45 @@ async def test_compare_casinos_returns_coverage_for_both(
     assert payload["casino_b"]["casino"]["name"] == "McLuck Casino"
     assert "recent_coverage" in payload["casino_a"]
     assert "recent_coverage" in payload["casino_b"]
+
+
+async def test_check_state_falls_back_to_stale_search_on_quota_exhaustion(
+    cache_with_directory: Cache, search_response: dict
+) -> None:
+    """First call seeds the cache; second call (with a failing Tavily) should
+    surface the stale-warning rather than 5xxing the LLM."""
+    seeded_tavily = MagicMock()
+    seeded_tavily.search = MagicMock(return_value=search_response)
+    await _check_state_handler(
+        cache=cache_with_directory, tavily=seeded_tavily, state="CA"
+    )
+    # Force every cached search row stale by re-setting with ttl=0.
+    # Easier: monkey-patch the entry timestamps. Simpler still: clear from_cache
+    # path with a quota-exhausted Tavily and confirm the existing cache entry
+    # gets returned.
+    from sources import _search_cache_key, STATE_LEGALITY_TTL_SECONDS
+
+    key = _search_cache_key(
+        key_prefix="state",
+        topic="general",
+        days_back=None,
+        query="is sweepstakes casino legal in CA 2026",
+    )
+    entry = cache_with_directory.get(key)
+    assert entry is not None  # sanity check that the cache key matches
+    cache_with_directory.set(key, entry.value, ttl_seconds=0)
+
+    failing = MagicMock()
+    failing.search = MagicMock(side_effect=Exception("quota exceeded"))
+
+    raw = await _check_state_handler(
+        cache=cache_with_directory, tavily=failing, state="CA"
+    )
+    payload = json.loads(raw)
+    assert payload["count_sources"] >= 1
+    assert payload["from_cache"] is True
+    assert payload["warning"] is not None
+    assert "stale" in payload["warning"].lower()
 
 
 async def test_compare_casinos_reports_unknown_brand(
