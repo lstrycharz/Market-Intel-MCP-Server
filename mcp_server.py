@@ -19,8 +19,13 @@ from tavily import TavilyClient
 from cache import Cache
 from sources import (
     DIRECTORY_SOURCES,
+    PROMOTIONS_TTL_SECONDS,
+    REVIEWS_TTL_SECONDS,
+    STATE_LEGALITY_TTL_SECONDS,
     SourceError,
     TavilyClientProtocol,
+    cached_search,
+    find_casino,
     get_all_directory_casinos,
     get_recent_news_items,
 )
@@ -66,6 +71,202 @@ async def _list_casinos_handler(
             "sources_total": meta["sources_total"],
             "sources_failed": meta["sources_failed"],
             "warning": meta["warning"],
+        }
+    )
+
+
+async def _check_state_handler(
+    *,
+    cache: Cache,
+    tavily: TavilyClientProtocol,
+    state: str,
+) -> str:
+    """Combine directory data + a web search for current legal status."""
+    directory_casinos: list = []
+    directory_warning: str | None = None
+    try:
+        directory_casinos, dir_meta = await get_all_directory_casinos(
+            cache=cache, tavily_client=tavily
+        )
+        directory_warning = dir_meta["warning"]
+    except SourceError as exc:
+        directory_warning = f"directory unavailable: {exc}"
+
+    state_input = state.strip()
+    state_label = state_input.upper() if len(state_input) == 2 else state_input
+    query = f"is sweepstakes casino legal in {state_label} 2026"
+
+    try:
+        items, search_meta = await cached_search(
+            cache=cache,
+            tavily_client=tavily,
+            query=query,
+            days_back=None,  # legality is evergreen, not news-windowed
+            ttl_seconds=STATE_LEGALITY_TTL_SECONDS,
+            key_prefix="state",
+            topic="general",
+        )
+    except SourceError as exc:
+        return json.dumps(
+            {"error": f"Search unavailable and no cached data: {exc}"}
+        )
+
+    # Best-effort filter: directory casinos whose states list says yes.
+    state_norm = state_label.upper() if len(state_input) == 2 else state_label
+    casinos_known = [
+        c.to_dict() for c in directory_casinos if state_norm in c.states
+    ]
+
+    return json.dumps(
+        {
+            "state_input": state_input,
+            "casinos_known_to_operate": casinos_known,
+            "directory_size": len(directory_casinos),
+            "directory_warning": directory_warning,
+            "sources": [i.to_dict() for i in items],
+            "count_sources": len(items),
+            "from_cache": search_meta["from_cache"],
+            "warning": search_meta["warning"],
+        }
+    )
+
+
+async def _promotions_handler(
+    *,
+    cache: Cache,
+    tavily: TavilyClientProtocol,
+    casino_name: str,
+) -> str:
+    """Look up a casino in the directory; if matched, search for current promos."""
+    try:
+        directory_casinos, _ = await get_all_directory_casinos(
+            cache=cache, tavily_client=tavily
+        )
+    except SourceError as exc:
+        return json.dumps(
+            {"error": f"Directory unavailable: {exc}"}
+        )
+
+    match = find_casino(directory_casinos, casino_name)
+    if match.exact is None:
+        return json.dumps(
+            {
+                "matched": False,
+                "query": casino_name,
+                "suggestions": [c.to_dict() for c in match.suggestions],
+                "promotions": [],
+                "hint": (
+                    "No exact match in the directory. Try one of the suggestions, "
+                    "or call list_sweeps_casinos to browse all known casinos."
+                ),
+            }
+        )
+
+    casino = match.exact
+    query = f"{casino.name} sweepstakes casino promotions bonus 2026"
+    try:
+        items, search_meta = await cached_search(
+            cache=cache,
+            tavily_client=tavily,
+            query=query,
+            days_back=30,
+            ttl_seconds=PROMOTIONS_TTL_SECONDS,
+            key_prefix="promotions",
+            topic="general",
+        )
+    except SourceError as exc:
+        return json.dumps(
+            {"error": f"Search unavailable and no cached data: {exc}"}
+        )
+
+    return json.dumps(
+        {
+            "matched": True,
+            "casino": casino.to_dict(),
+            "promotions": [i.to_dict() for i in items],
+            "count": len(items),
+            "from_cache": search_meta["from_cache"],
+            "warning": search_meta["warning"],
+        }
+    )
+
+
+async def _coverage_for(
+    *,
+    cache: Cache,
+    tavily: TavilyClientProtocol,
+    casino,
+) -> tuple[list[dict], dict]:
+    items, meta = await cached_search(
+        cache=cache,
+        tavily_client=tavily,
+        query=f"{casino.name} sweepstakes casino review 2026",
+        days_back=90,
+        ttl_seconds=REVIEWS_TTL_SECONDS,
+        key_prefix="reviews",
+        topic="general",
+    )
+    return [i.to_dict() for i in items], meta
+
+
+async def _compare_casinos_handler(
+    *,
+    cache: Cache,
+    tavily: TavilyClientProtocol,
+    casino_a: str,
+    casino_b: str,
+) -> str:
+    """Side-by-side: directory entries + recent web coverage for both casinos."""
+    try:
+        directory, _ = await get_all_directory_casinos(
+            cache=cache, tavily_client=tavily
+        )
+    except SourceError as exc:
+        return json.dumps({"error": f"Directory unavailable: {exc}"})
+
+    match_a = find_casino(directory, casino_a)
+    match_b = find_casino(directory, casino_b)
+
+    side_a = {
+        "matched": match_a.exact is not None,
+        "query": casino_a,
+        "casino": match_a.exact.to_dict() if match_a.exact else None,
+        "suggestions": [c.to_dict() for c in match_a.suggestions],
+    }
+    side_b = {
+        "matched": match_b.exact is not None,
+        "query": casino_b,
+        "casino": match_b.exact.to_dict() if match_b.exact else None,
+        "suggestions": [c.to_dict() for c in match_b.suggestions],
+    }
+
+    if match_a.exact is None or match_b.exact is None:
+        return json.dumps(
+            {
+                "casino_a": side_a,
+                "casino_b": side_b,
+                "error": (
+                    "One or both casinos not found in the directory. Try one of "
+                    "the suggested names or call list_sweeps_casinos to browse."
+                ),
+            }
+        )
+
+    coverage_a, meta_a = await _coverage_for(
+        cache=cache, tavily=tavily, casino=match_a.exact
+    )
+    coverage_b, meta_b = await _coverage_for(
+        cache=cache, tavily=tavily, casino=match_b.exact
+    )
+    side_a["recent_coverage"] = coverage_a
+    side_b["recent_coverage"] = coverage_b
+
+    return json.dumps(
+        {
+            "casino_a": side_a,
+            "casino_b": side_b,
+            "from_cache": meta_a["from_cache"] and meta_b["from_cache"],
+            "warning": meta_a["warning"] or meta_b["warning"],
         }
     )
 
@@ -134,6 +335,52 @@ def build_app(*, cache: Cache, tavily: TavilyClientProtocol) -> FastMCP:
                 callers don't see an empty result while state data is sparse.
         """
         return await _list_casinos_handler(cache=cache, tavily=tavily, state=state)
+
+    @mcp.tool()
+    async def check_state_availability(state: str) -> str:
+        """Report current legal status of sweepstakes casinos in a US state.
+
+        Combines directory data (casinos known to operate there) with a fresh
+        web search summarizing the legal/regulatory status. Use this before
+        recommending a casino to a player in a specific state.
+
+        Args:
+            state: Two-letter US state code (e.g. "CA") or full state name
+                (e.g. "California"). Both forms are accepted.
+        """
+        return await _check_state_handler(cache=cache, tavily=tavily, state=state)
+
+    @mcp.tool()
+    async def get_casino_promotions(casino_name: str) -> str:
+        """Find current sign-up bonuses and promotions for a casino.
+
+        Verifies the casino exists in the merged directory before issuing a
+        web search. If the casino isn't recognized, returns name suggestions
+        from the directory so the caller can retry.
+
+        Args:
+            casino_name: Casino brand name. Fuzzy matching is applied so
+                "Stake", "Stake.us", and "stake us" all resolve to Stake.us.
+        """
+        return await _promotions_handler(
+            cache=cache, tavily=tavily, casino_name=casino_name
+        )
+
+    @mcp.tool()
+    async def compare_casinos(casino_a: str, casino_b: str) -> str:
+        """Side-by-side comparison of two sweepstakes casinos.
+
+        Verifies both casinos exist in the directory, then pulls recent web
+        coverage (reviews, comparisons, ranking lists) for each. The LLM can
+        synthesize this into a structured comparison for the user.
+
+        Args:
+            casino_a: Name of the first casino (fuzzy-matched).
+            casino_b: Name of the second casino (fuzzy-matched).
+        """
+        return await _compare_casinos_handler(
+            cache=cache, tavily=tavily, casino_a=casino_a, casino_b=casino_b
+        )
 
     @mcp.tool()
     async def get_recent_news(query: str, days_back: int = 7) -> str:

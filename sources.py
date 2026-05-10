@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 
 from cache import Cache
-from models import Casino, NewsItem
+from models import Casino, NewsItem, _canonical_name
 
 
 class TavilyClientProtocol(Protocol):
@@ -105,6 +106,60 @@ def parse_directory(markdown: str, source: str) -> list[Casino]:
     if parser is None:
         raise ValueError(f"Unknown source: {source}")
     return parser(markdown)
+
+
+@dataclass(frozen=True)
+class CasinoMatch:
+    """Result of looking up a user-supplied casino name in the directory."""
+
+    exact: Casino | None
+    suggestions: list[Casino]
+
+
+_NAME_NOISE_TOKENS = {"casino", "casinos", "the", "us", "social"}
+
+
+def _name_tokens(name: str) -> set[str]:
+    """Word tokens for fuzzy matching, lowercased and noise-filtered."""
+    raw = re.findall(r"[a-z0-9]+", name.lower())
+    return {tok for tok in raw if tok and tok not in _NAME_NOISE_TOKENS}
+
+
+def find_casino(directory: list[Casino], query: str) -> CasinoMatch:
+    """Look up a casino in ``directory`` by user-supplied ``query``.
+
+    Match strategy:
+    1. Exact canonical-key equality wins ("Stake" → "Stake.us").
+    2. If multiple casinos share the canonical key (e.g. "Pulsz Bingo" and
+       "Pulsz Casino" both reduce when "casino"/"bingo" are filtered), or no
+       exact key match exists, fall back to token overlap: any casino sharing
+       at least one non-noise word token with the query is a suggestion,
+       ranked by overlap count.
+    """
+    qkey = _canonical_name(query)
+    if not qkey:
+        return CasinoMatch(exact=None, suggestions=[])
+
+    exact_matches = [c for c in directory if c.canonical_key == qkey]
+    if len(exact_matches) == 1:
+        return CasinoMatch(exact=exact_matches[0], suggestions=[])
+
+    qtokens = _name_tokens(query)
+    if not qtokens:
+        return CasinoMatch(exact=None, suggestions=[])
+
+    scored: list[tuple[int, Casino]] = []
+    seen_keys: set[str] = set()
+    for c in directory:
+        if c.canonical_key in seen_keys:
+            continue
+        overlap = len(qtokens & _name_tokens(c.name))
+        if overlap > 0:
+            scored.append((overlap, c))
+            seen_keys.add(c.canonical_key)
+
+    scored.sort(key=lambda pair: (-pair[0], pair[1].name.lower()))
+    return CasinoMatch(exact=None, suggestions=[c for _, c in scored[:5]])
 
 
 def merge_casinos(per_source: list[list[Casino]]) -> list[Casino]:
@@ -396,24 +451,36 @@ async def get_all_directory_casinos(
 # --- Tier 2: web search via Tavily ---
 
 
+# TTLs for the different kinds of searches the tools issue. State legality
+# changes slowly; promotions change often; reviews are stable for a while.
+STATE_LEGALITY_TTL_SECONDS = 24 * 60 * 60
+PROMOTIONS_TTL_SECONDS = 6 * 60 * 60
+REVIEWS_TTL_SECONDS = 7 * 24 * 60 * 60
+
+
 async def search_web(
     *,
     query: str,
-    days_back: int,
+    days_back: int | None,
     tavily_client: TavilyClientProtocol,
+    topic: str = "news",
 ) -> list[NewsItem]:
     """Call Tavily /search and parse results into ``NewsItem``.
 
+    ``days_back=None`` removes the recency filter — useful for evergreen
+    queries like "is sweepstakes legal in California".
     Raises ``SourceError`` if Tavily errors out (quota, auth, network).
     """
+    kwargs: dict[str, object] = {
+        "query": query,
+        "topic": topic,
+        "max_results": 10,
+        "include_raw_content": False,
+    }
+    if days_back is not None:
+        kwargs["days"] = days_back
     try:
-        response = tavily_client.search(
-            query=query,
-            days=days_back,
-            topic="news",
-            max_results=10,
-            include_raw_content=False,
-        )
+        response = tavily_client.search(**kwargs)
     except Exception as exc:  # tavily client raises bare Exception subclasses
         raise SourceError(f"Tavily search failed for {query!r}: {exc}") from exc
 
@@ -430,23 +497,30 @@ def _news_item_from_result(r: dict) -> NewsItem:
     )
 
 
-def _news_cache_key(query: str, days_back: int) -> str:
-    return f"news::{days_back}::{query.strip().lower()}"
+def _search_cache_key(*, key_prefix: str, topic: str, days_back: int | None, query: str) -> str:
+    window = "all" if days_back is None else str(days_back)
+    return f"{key_prefix}::{topic}::{window}::{query.strip().lower()}"
 
 
-async def get_recent_news_items(
+async def cached_search(
     *,
     cache: Cache,
     tavily_client: TavilyClientProtocol,
     query: str,
-    days_back: int,
+    days_back: int | None,
+    ttl_seconds: int,
+    key_prefix: str,
+    topic: str = "news",
 ) -> tuple[list[NewsItem], dict[str, Any]]:
-    """Cache + search + stale-fallback for news queries.
+    """Generic cache + search + stale-fallback for any Tavily search.
 
-    Cached value is the raw JSON list of NewsItem dicts so we can rehydrate
-    without another Tavily call.
+    Each ``(key_prefix, topic, days_back, query)`` combination caches
+    independently so that, e.g., the news tool, the promotions tool and the
+    state-legality tool never collide on the same cache row.
     """
-    key = _news_cache_key(query, days_back)
+    key = _search_cache_key(
+        key_prefix=key_prefix, topic=topic, days_back=days_back, query=query
+    )
     entry = cache.get(key)
 
     if entry is not None and entry.is_fresh:
@@ -455,7 +529,10 @@ async def get_recent_news_items(
 
     try:
         items = await search_web(
-            query=query, days_back=days_back, tavily_client=tavily_client
+            query=query,
+            days_back=days_back,
+            tavily_client=tavily_client,
+            topic=topic,
         )
     except SourceError:
         if entry is None:
@@ -470,6 +547,32 @@ async def get_recent_news_items(
     cache.set(
         key,
         json.dumps([i.to_dict() for i in items]),
-        ttl_seconds=NEWS_TTL_SECONDS,
+        ttl_seconds=ttl_seconds,
     )
     return items, {"from_cache": False, "warning": None}
+
+
+async def get_recent_news_items(
+    *,
+    cache: Cache,
+    tavily_client: TavilyClientProtocol,
+    query: str,
+    days_back: int,
+) -> tuple[list[NewsItem], dict[str, Any]]:
+    """News-tool wrapper around ``cached_search``."""
+    return await cached_search(
+        cache=cache,
+        tavily_client=tavily_client,
+        query=query,
+        days_back=days_back,
+        ttl_seconds=NEWS_TTL_SECONDS,
+        key_prefix="news",
+        topic="news",
+    )
+
+
+# Kept for backward-compat with existing tests that import it.
+def _news_cache_key(query: str, days_back: int) -> str:
+    return _search_cache_key(
+        key_prefix="news", topic="news", days_back=days_back, query=query
+    )

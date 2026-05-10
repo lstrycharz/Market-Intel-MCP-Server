@@ -5,7 +5,13 @@ from unittest.mock import MagicMock
 import pytest
 
 from cache import Cache
-from mcp_server import _list_casinos_handler, _recent_news_handler
+from mcp_server import (
+    _check_state_handler,
+    _compare_casinos_handler,
+    _list_casinos_handler,
+    _promotions_handler,
+    _recent_news_handler,
+)
 from sources import DIRECTORY_SOURCES
 
 # Map of source name → fixture filename for seeding the cache in tests.
@@ -161,6 +167,132 @@ async def test_list_casinos_surfaces_stale_warning_in_payload(
     assert payload["count"] >= 80
     assert payload["warning"] is not None
     assert "stale" in payload["warning"].lower()
+
+
+# --- Slice 3 tools: state availability, promotions, compare ---
+
+
+def _tavily_for_search(payload: dict) -> MagicMock:
+    """Tavily client where search() returns ``payload`` and extract() is unused."""
+    client = MagicMock()
+    client.search = MagicMock(return_value=payload)
+    client.extract = MagicMock(side_effect=AssertionError("extract should not be called"))
+    return client
+
+
+async def test_check_state_returns_legality_summary_and_sources(
+    cache_with_directory: Cache, search_response: dict
+) -> None:
+    tavily = MagicMock()
+    tavily.search = MagicMock(return_value=search_response)
+
+    raw = await _check_state_handler(
+        cache=cache_with_directory, tavily=tavily, state="CA"
+    )
+    payload = json.loads(raw)
+
+    assert payload["state_input"] == "CA"
+    assert "casinos_known_to_operate" in payload
+    assert "sources" in payload
+    assert payload["count_sources"] == len(payload["sources"])
+    # We have no per-casino state data yet, so the directory portion lists
+    # all casinos with unknown state coverage.
+    assert isinstance(payload["casinos_known_to_operate"], list)
+
+
+async def test_check_state_normalizes_input_and_caches(
+    cache_with_directory: Cache, search_response: dict
+) -> None:
+    """A second call with the same state hits cache (Tavily not invoked)."""
+    tavily = MagicMock()
+    tavily.search = MagicMock(return_value=search_response)
+    await _check_state_handler(
+        cache=cache_with_directory, tavily=tavily, state="ca"
+    )
+    tavily.search.reset_mock()
+    raw = await _check_state_handler(
+        cache=cache_with_directory, tavily=tavily, state="CA"
+    )
+    payload = json.loads(raw)
+    assert payload["from_cache"] is True
+    tavily.search.assert_not_called()
+
+
+async def test_promotions_returns_results_for_known_casino(
+    cache_with_directory: Cache, search_response: dict
+) -> None:
+    tavily = MagicMock()
+    tavily.search = MagicMock(return_value=search_response)
+
+    raw = await _promotions_handler(
+        cache=cache_with_directory, tavily=tavily, casino_name="Stake.us"
+    )
+    payload = json.loads(raw)
+
+    assert payload["matched"] is True
+    assert payload["casino"]["name"] == "Stake.us"
+    assert payload["count"] == len(payload["promotions"])
+    assert len(payload["promotions"]) >= 1
+
+
+async def test_promotions_returns_suggestions_for_unknown_casino(
+    cache_with_directory: Cache,
+) -> None:
+    tavily = MagicMock()
+    tavily.search = MagicMock(side_effect=AssertionError("should not search if no match"))
+
+    raw = await _promotions_handler(
+        cache=cache_with_directory, tavily=tavily, casino_name="Pulsz Sports"
+    )
+    payload = json.loads(raw)
+
+    assert payload["matched"] is False
+    assert "suggestions" in payload
+    # At least one Pulsz brand should be suggested.
+    assert any("pulsz" in s["name"].lower() for s in payload["suggestions"])
+    assert payload["promotions"] == []
+
+
+async def test_compare_casinos_returns_coverage_for_both(
+    cache_with_directory: Cache, search_response: dict
+) -> None:
+    tavily = MagicMock()
+    tavily.search = MagicMock(return_value=search_response)
+
+    raw = await _compare_casinos_handler(
+        cache=cache_with_directory,
+        tavily=tavily,
+        casino_a="Stake.us",
+        casino_b="McLuck Casino",
+    )
+    payload = json.loads(raw)
+
+    assert payload["casino_a"]["matched"] is True
+    assert payload["casino_b"]["matched"] is True
+    assert payload["casino_a"]["casino"]["name"] == "Stake.us"
+    assert payload["casino_b"]["casino"]["name"] == "McLuck Casino"
+    assert "recent_coverage" in payload["casino_a"]
+    assert "recent_coverage" in payload["casino_b"]
+
+
+async def test_compare_casinos_reports_unknown_brand(
+    cache_with_directory: Cache,
+) -> None:
+    tavily = MagicMock()
+    tavily.search = MagicMock(side_effect=AssertionError("should not search if a side has no match"))
+
+    raw = await _compare_casinos_handler(
+        cache=cache_with_directory,
+        tavily=tavily,
+        casino_a="Stake.us",
+        casino_b="Totally Made Up Casino XYZ",
+    )
+    payload = json.loads(raw)
+
+    # Side A is known but side B isn't, so we don't issue any searches at all
+    # and let the LLM decide whether to retry with a corrected name.
+    assert payload["casino_b"]["matched"] is False
+    assert "error" in payload
 
 
 async def test_list_casinos_reports_partial_source_failure(tmp_path: Path) -> None:

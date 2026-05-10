@@ -10,6 +10,7 @@ from sources import (
     DIRECTORY_SOURCES,
     SourceError,
     extract_directory,
+    find_casino,
     get_all_directory_casinos,
     get_directory_casinos,
     get_recent_news_items,
@@ -85,6 +86,50 @@ def test_parse_covers_filters_known_subpage_leaks() -> None:
     names = {c.name.lower() for c in casinos}
     for bad in {"stake monthly", "mcluck referral code", "stake.us referral code"}:
         assert bad not in names, f"sub-page leak {bad!r} not filtered"
+
+
+# --- find_casino: fuzzy lookup against the merged directory ---
+
+
+def _sample_directory() -> list[Casino]:
+    return [
+        Casino(name="Stake.us", states=[], url="https://example.com/stake"),
+        Casino(name="McLuck Casino", states=[], url="https://example.com/mcluck"),
+        Casino(name="WOW Vegas", states=[], url="https://example.com/wowvegas"),
+        Casino(name="Pulsz Bingo", states=[], url="https://example.com/pulsz-bingo"),
+        Casino(name="Pulsz Casino", states=[], url="https://example.com/pulsz"),
+    ]
+
+
+def test_find_casino_exact_canonical_key_match() -> None:
+    match = find_casino(_sample_directory(), "Stake")
+    assert match.exact is not None
+    assert match.exact.name == "Stake.us"
+    assert match.suggestions == []
+
+
+def test_find_casino_handles_casing_and_punctuation() -> None:
+    """'Mc Luck' or 'mcluck' should still match 'McLuck Casino'."""
+    for q in ("McLuck", "mcluck", "Mc Luck"):
+        match = find_casino(_sample_directory(), q)
+        assert match.exact is not None, f"failed to match {q!r}"
+        assert match.exact.name == "McLuck Casino"
+
+
+def test_find_casino_returns_suggestions_when_no_exact_match() -> None:
+    """An ambiguous query like 'pulsz' returns no single exact match (Bingo
+    and Casino both contain it). The matcher reports both as suggestions."""
+    match = find_casino(_sample_directory(), "Pulsz Sports")
+    assert match.exact is None
+    suggestion_names = {c.name for c in match.suggestions}
+    assert "Pulsz Bingo" in suggestion_names
+    assert "Pulsz Casino" in suggestion_names
+
+
+def test_find_casino_returns_no_match_when_unknown() -> None:
+    match = find_casino(_sample_directory(), "Totally Made Up Casino XYZ")
+    assert match.exact is None
+    assert match.suggestions == []
 
 
 def test_merged_directory_dedupes_modo_and_myprize() -> None:
