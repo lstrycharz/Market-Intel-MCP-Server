@@ -14,6 +14,30 @@ def test_casino_normalized_name_lowercases_and_strips() -> None:
     assert Casino(name="  Stake.us  ", states=[], url=None).normalized_name == "stake.us"
 
 
+def test_casino_canonical_key_matches_across_punctuation_and_spacing() -> None:
+    """Different sources spell the same casino slightly differently.
+    Canonical key collapses these so merge can dedupe."""
+    examples = [
+        ("Stake.us", "stake"),  # strip .us TLD
+        ("Stake", "stake"),
+        ("McLuck", "mcluck"),
+        ("McLuck Casino", "mcluck"),  # strip trailing "casino"
+        ("Mcluck", "mcluck"),
+        ("WOW Vegas", "wowvegas"),
+        ("Wow Vegas", "wowvegas"),
+        ("Mega Bonanza", "megabonanza"),
+        ("MegaBonanza", "megabonanza"),
+        ("Hello Millions", "hellomillions"),
+        ("Hello Millions Casino", "hellomillions"),
+        ("Crown Coins", "crowncoins"),
+        ("CrownCoinsCasino", "crowncoins"),
+        ("Sidepot.us", "sidepot"),
+    ]
+    for raw, expected in examples:
+        actual = Casino(name=raw, states=[], url=None).canonical_key
+        assert actual == expected, f"{raw!r} -> {actual!r}, expected {expected!r}"
+
+
 def test_newsitem_to_dict_returns_serializable_mapping() -> None:
     n = NewsItem(
         title="Title",

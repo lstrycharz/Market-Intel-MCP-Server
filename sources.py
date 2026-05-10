@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from cache import Cache
 from models import Casino, NewsItem
@@ -39,6 +39,7 @@ NEWS_TTL_SECONDS = 60 * 60
 _LSR_NON_CASINO_SLUGS = {
     "no-deposit-bonuses",
     "new",
+    "games",  # /sweepstakes-casinos/games/ is a category page
 }
 
 # Suffixes appended to a casino's slug to point at companion sub-pages
@@ -54,12 +55,74 @@ _LSR_LINK_RE = re.compile(
     r"\(https://www\.legalsportsreport\.com/sweepstakes-casinos/(?P<slug>[a-z0-9\-]+)/\)"
 )
 
+# covers.com sweepstakes-casino bonus pages.
+_COVERS_LINK_RE = re.compile(
+    r"\[(?P<name>[^\]]+)\]"
+    r"\(https://www\.covers\.com/casino/bonuses/(?P<slug>[a-z0-9\-]+)\)"
+)
+# Suffixes on covers slugs that always indicate the linked page is a real-money
+# sportsbook/casino, not a sweepstakes casino. Filter aggressively.
+_COVERS_NON_SWEEPS_SLUG_PATTERNS = (
+    re.compile(r"-(casino|sportsbook|sports)-promo$"),
+    re.compile(r"-(casino|sportsbook|sports)-bonus$"),
+    re.compile(r"-(casino|sportsbook|sports)-(promo|bonus)-code$"),
+)
+_COVERS_NON_CASINO_SLUGS = {"no-deposit"}
+
+# next.io sources casinos by image alt text.
+_NEXT_LOGO_RE = re.compile(r"!\[(?P<name>[^\]]+)\]\(/win/images/logo/")
+
+# deadspin "Name Review" links.
+_DEADSPIN_REVIEW_RE = re.compile(
+    r"\[(?P<name>[^\]]+?)(?:\s+Review)?\]"
+    r"\(https://deadspin\.com/sweepstakes-casinos/reviews/(?P<slug>[a-z0-9\-]+)/?\)"
+)
+
+# topsweepstakescasinos.eu.com /visit/<slug>/ links.
+_TOPSWEEPS_VISIT_RE = re.compile(r"\(/visit/(?:usa/)?(?P<slug>[a-z0-9\-]+)/?\)")
+
+# Marketing-suffix tokens to strip from casino names before storing.
+_NAME_TRAILING_NOISE_RE = re.compile(
+    r"\s+(promo\s+code|bonus\s+code|promo|bonus)$",
+    re.IGNORECASE,
+)
+
 
 def parse_directory(markdown: str, source: str) -> list[Casino]:
     """Extract casinos from a directory page's markdown content."""
-    if source == "legalsportsreport":
-        return _parse_legalsportsreport(markdown)
-    raise ValueError(f"Unknown source: {source}")
+    parser = _PARSERS.get(source)
+    if parser is None:
+        raise ValueError(f"Unknown source: {source}")
+    return parser(markdown)
+
+
+def merge_casinos(per_source: list[list[Casino]]) -> list[Casino]:
+    """Merge per-source casino lists into one deduplicated list.
+
+    Casinos are matched by ``canonical_key``. When two entries collide:
+    - keep the longer/more descriptive name as the display name,
+    - union their state lists,
+    - prefer the first non-null URL.
+
+    Output is sorted by display name for stable client-side rendering.
+    """
+    by_key: dict[str, Casino] = {}
+    for casinos in per_source:
+        for c in casinos:
+            key = c.canonical_key
+            if not key:
+                continue
+            existing = by_key.get(key)
+            if existing is None:
+                by_key[key] = c
+                continue
+
+            display_name = c.name if len(c.name) > len(existing.name) else existing.name
+            states = sorted(set(existing.states) | set(c.states))
+            url = existing.url or c.url
+            by_key[key] = Casino(name=display_name, states=states, url=url)
+
+    return sorted(by_key.values(), key=lambda c: c.name.lower())
 
 
 def _parse_legalsportsreport(markdown: str) -> list[Casino]:
@@ -97,7 +160,103 @@ def _canonical_slug(slug: str) -> str:
 
 
 def _clean_name(name: str) -> str:
-    return name.replace("**", "").strip()
+    """Strip markdown bold and trailing marketing tokens from a casino name."""
+    name = name.replace("**", "").strip()
+    name = _NAME_TRAILING_NOISE_RE.sub("", name).strip()
+    return name
+
+
+def _titlecase_slug(slug: str) -> str:
+    """Best-effort name from a slug when the source provides only a slug."""
+    parts = slug.replace("_", "-").split("-")
+    return " ".join(p.capitalize() for p in parts if p)
+
+
+def _parse_covers(markdown: str) -> list[Casino]:
+    seen: dict[str, Casino] = {}
+    for match in _COVERS_LINK_RE.finditer(markdown):
+        slug = match.group("slug")
+        if slug in _COVERS_NON_CASINO_SLUGS:
+            continue
+        if any(p.search(slug) for p in _COVERS_NON_SWEEPS_SLUG_PATTERNS):
+            continue
+        name = _clean_name(match.group("name"))
+        if not name:
+            continue
+        if slug in seen:
+            continue
+        url = f"https://www.covers.com/casino/bonuses/{slug}"
+        seen[slug] = Casino(name=name, states=[], url=url)
+    return list(seen.values())
+
+
+def _parse_next(markdown: str) -> list[Casino]:
+    seen: dict[str, Casino] = {}
+    for match in _NEXT_LOGO_RE.finditer(markdown):
+        name = _clean_name(match.group("name"))
+        if not name or name.lower() in {"next", "next.io"}:
+            continue
+        # Filter out generic asset names that aren't casinos (e.g. "Big Shot Games" provider).
+        key = re.sub(r"[^a-z0-9]+", "", name.lower())
+        if not key:
+            continue
+        if key in seen:
+            continue
+        seen[key] = Casino(name=name, states=[], url=None)
+    return list(seen.values())
+
+
+def _parse_deadspin(markdown: str) -> list[Casino]:
+    seen: dict[str, Casino] = {}
+    for match in _DEADSPIN_REVIEW_RE.finditer(markdown):
+        slug = match.group("slug")
+        name = _clean_name(match.group("name"))
+        if not name:
+            continue
+        if slug in seen:
+            continue
+        url = f"https://deadspin.com/sweepstakes-casinos/reviews/{slug}/"
+        seen[slug] = Casino(name=name, states=[], url=url)
+    return list(seen.values())
+
+
+_TOPSWEEPS_NON_CASINO_SLUGS = {"usa"}
+
+
+def _parse_topsweepstakescasinos(markdown: str) -> list[Casino]:
+    seen: dict[str, Casino] = {}
+    for match in _TOPSWEEPS_VISIT_RE.finditer(markdown):
+        slug = match.group("slug")
+        if slug in _TOPSWEEPS_NON_CASINO_SLUGS:
+            continue
+        if slug in seen:
+            continue
+        seen[slug] = Casino(
+            name=_titlecase_slug(slug),
+            states=[],
+            url=f"https://topsweepstakescasinos.eu.com/visit/{slug}/",
+        )
+    return list(seen.values())
+
+
+_PARSERS: dict[str, Callable[[str], list[Casino]]] = {
+    "legalsportsreport": _parse_legalsportsreport,
+    "covers": _parse_covers,
+    "next": _parse_next,
+    "deadspin": _parse_deadspin,
+    "topsweepstakescasinos": _parse_topsweepstakescasinos,
+}
+
+
+# Public registry: stable source name → URL. Order is the order in which
+# results appear when there's a tie in merge_casinos (rare).
+DIRECTORY_SOURCES: dict[str, str] = {
+    "legalsportsreport": "https://www.legalsportsreport.com/sweepstakes-casinos/",
+    "covers": "https://www.covers.com/casino/sweepstakes",
+    "next": "https://next.io/sweepstakes-casinos-us/",
+    "deadspin": "https://deadspin.com/sweepstakes-casinos/",
+    "topsweepstakescasinos": "https://topsweepstakescasinos.eu.com/",
+}
 
 
 async def extract_directory(
@@ -168,6 +327,58 @@ async def get_directory_casinos(
     return parse_directory(markdown, source=source), {
         "from_cache": False,
         "warning": None,
+    }
+
+
+async def get_all_directory_casinos(
+    *,
+    cache: Cache,
+    tavily_client: TavilyClientProtocol,
+) -> tuple[list[Casino], dict[str, Any]]:
+    """Fetch all 5 directory sources, merge, dedupe.
+
+    Per-source failures are tolerated: if a source can't be fetched and has
+    no cache entry, it's listed in ``meta["sources_failed"]`` and a warning
+    is included. The merge proceeds with whatever sources succeeded.
+
+    Raises ``SourceError`` only when *every* source fails (nothing to return).
+    """
+    per_source: list[list[Casino]] = []
+    failed: list[str] = []
+    stale: list[str] = []
+
+    for source, url in DIRECTORY_SOURCES.items():
+        try:
+            casinos, source_meta = await get_directory_casinos(
+                cache=cache, tavily_client=tavily_client, url=url, source=source
+            )
+        except SourceError:
+            failed.append(source)
+            continue
+        per_source.append(casinos)
+        if source_meta.get("warning"):
+            stale.append(source)
+
+    if not per_source:
+        raise SourceError(
+            f"All directory sources failed: {', '.join(failed)}"
+        )
+
+    merged = merge_casinos(per_source)
+
+    warning_parts = []
+    if failed:
+        warning_parts.append(f"unavailable: {', '.join(failed)}")
+    if stale:
+        warning_parts.append(f"stale: {', '.join(stale)}")
+    warning = ("; ".join(warning_parts)) if warning_parts else None
+
+    return merged, {
+        "sources_total": len(DIRECTORY_SOURCES),
+        "sources_succeeded": len(per_source),
+        "sources_failed": failed,
+        "sources_stale": stale,
+        "warning": warning,
     }
 
 

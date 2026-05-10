@@ -18,9 +18,10 @@ from tavily import TavilyClient
 
 from cache import Cache
 from sources import (
+    DIRECTORY_SOURCES,
     SourceError,
     TavilyClientProtocol,
-    get_directory_casinos,
+    get_all_directory_casinos,
     get_recent_news_items,
 )
 
@@ -28,7 +29,9 @@ from sources import (
 # without each having to remember to call load_dotenv().
 load_dotenv()
 
-LSR_URL = "https://www.legalsportsreport.com/sweepstakes-casinos/"
+# Kept exported so existing tests that pre-seed the cache for one source
+# continue to work; the live tool now aggregates across DIRECTORY_SOURCES.
+LSR_URL = DIRECTORY_SOURCES["legalsportsreport"]
 DEFAULT_DB_PATH = "cache.db"
 
 
@@ -38,17 +41,14 @@ async def _list_casinos_handler(
     tavily: TavilyClientProtocol,
     state: str | None,
 ) -> str:
-    """Return casinos as a JSON payload, surfacing cache + freshness metadata."""
+    """Return the merged + deduped casino list across all 5 directory sources."""
     try:
-        casinos, meta = await get_directory_casinos(
-            cache=cache,
-            tavily_client=tavily,
-            url=LSR_URL,
-            source="legalsportsreport",
+        casinos, meta = await get_all_directory_casinos(
+            cache=cache, tavily_client=tavily
         )
     except SourceError as exc:
         return json.dumps(
-            {"error": f"Source unavailable and no cached data: {exc}"}
+            {"error": f"All directory sources unavailable: {exc}"}
         )
 
     if state:
@@ -62,7 +62,9 @@ async def _list_casinos_handler(
         {
             "casinos": [c.to_dict() for c in casinos],
             "count": len(casinos),
-            "from_cache": meta["from_cache"],
+            "sources_succeeded": meta["sources_succeeded"],
+            "sources_total": meta["sources_total"],
+            "sources_failed": meta["sources_failed"],
             "warning": meta["warning"],
         }
     )

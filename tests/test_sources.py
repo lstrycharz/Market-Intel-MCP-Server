@@ -5,11 +5,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from cache import Cache
+from models import Casino
 from sources import (
+    DIRECTORY_SOURCES,
     SourceError,
     extract_directory,
+    get_all_directory_casinos,
     get_directory_casinos,
     get_recent_news_items,
+    merge_casinos,
     parse_directory,
     search_web,
 )
@@ -30,6 +34,47 @@ def test_parse_directory_extracts_known_casinos(lsr_markdown: str) -> None:
     # Spot-check well-known sweepstakes brands that must appear.
     for expected in {"stake.us", "mcluck", "pulsz", "wow vegas", "high 5 casino"}:
         assert expected in names, f"missing {expected!r} from parsed directory"
+
+
+def test_parse_directory_filters_games_slug(lsr_markdown: str) -> None:
+    """The /sweepstakes-casinos/games/ link is a category page, not a casino."""
+    casinos = parse_directory(lsr_markdown, source="legalsportsreport")
+    keys = {c.canonical_key for c in casinos}
+    assert "sweepstakescasinogames" not in keys
+    assert "games" not in keys
+
+
+# --- per-source parsers (Slice 2: 4 new sources) ---
+
+
+def _markdown(name: str) -> str:
+    return json.loads((FIXTURES / f"{name}.json").read_text())["results"][0][
+        "raw_content"
+    ]
+
+
+@pytest.mark.parametrize(
+    "fixture, source, must_have",
+    [
+        ("covers_directory", "covers", {"stake", "mcluck", "pulsz"}),
+        ("next_directory", "next", {"stake", "mcluck", "pulsz"}),
+        ("deadspin_directory", "deadspin", {"stake", "mcluck"}),
+        ("topsweepstakescasinos_directory", "topsweepstakescasinos", {"pulsz", "mcluck"}),
+    ],
+)
+def test_parse_directory_returns_known_brands_per_source(
+    fixture: str, source: str, must_have: set[str]
+) -> None:
+    casinos = parse_directory(_markdown(fixture), source=source)
+    keys = {c.canonical_key for c in casinos}
+    assert len(casinos) >= 5, f"{source}: expected ≥5 casinos, got {len(casinos)}"
+    missing = must_have - keys
+    assert not missing, f"{source}: missing {missing}; got {sorted(keys)[:20]}"
+
+
+def test_parse_directory_unknown_source_raises() -> None:
+    with pytest.raises(ValueError):
+        parse_directory("any markdown", source="bogus")
 
 
 def test_parse_directory_returns_at_least_thirty_casinos(lsr_markdown: str) -> None:
@@ -187,6 +232,94 @@ async def test_get_directory_casinos_raises_when_no_cache_and_fetch_fails(
         )
 
 
+# --- get_all_directory_casinos: aggregate across DIRECTORY_SOURCES ---
+
+
+def _seed_all_sources_in_cache(cache: Cache) -> None:
+    """Pre-populate the cache so we don't hit the network for these tests."""
+    for source, url in DIRECTORY_SOURCES.items():
+        fixture = {
+            "legalsportsreport": "legalsportsreport_directory",
+            "covers": "covers_directory",
+            "next": "next_directory",
+            "deadspin": "deadspin_directory",
+            "topsweepstakescasinos": "topsweepstakescasinos_directory",
+        }[source]
+        markdown = json.loads((FIXTURES / f"{fixture}.json").read_text())["results"][0][
+            "raw_content"
+        ]
+        cache.set(f"directory::{source}::{url}", markdown, ttl_seconds=3600)
+
+
+async def test_get_all_directory_casinos_returns_merged_set(tmp_path: Path) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")
+    _seed_all_sources_in_cache(cache)
+    tavily = MagicMock()  # never called - everything is cached
+    tavily.extract = MagicMock(side_effect=AssertionError("no fetch expected"))
+
+    casinos, meta = await get_all_directory_casinos(
+        cache=cache, tavily_client=tavily
+    )
+
+    # Single source already gave 33; merged across all 5 should be ≥80.
+    assert len(casinos) >= 80
+    assert meta["sources_total"] == len(DIRECTORY_SOURCES)
+    assert meta["sources_failed"] == []
+    assert meta["warning"] is None
+
+
+async def test_get_all_directory_casinos_skips_failed_source_with_warning(
+    tmp_path: Path,
+) -> None:
+    """One source down + no cache for it: rest of the merge still succeeds,
+    meta.warning lists the failed source so clients can disclose the gap."""
+    cache = Cache(db_path=tmp_path / "c.db")
+    _seed_all_sources_in_cache(cache)
+    # Wipe cache for one source so it must hit Tavily, then make Tavily fail
+    # only when called for that URL.
+    failing_url = DIRECTORY_SOURCES["covers"]
+    # Re-seed everything except covers.
+    cache = Cache(db_path=tmp_path / "c2.db")
+    for source, url in DIRECTORY_SOURCES.items():
+        if source == "covers":
+            continue
+        fixture_name = {
+            "legalsportsreport": "legalsportsreport_directory",
+            "next": "next_directory",
+            "deadspin": "deadspin_directory",
+            "topsweepstakescasinos": "topsweepstakescasinos_directory",
+        }[source]
+        markdown = json.loads((FIXTURES / f"{fixture_name}.json").read_text())[
+            "results"
+        ][0]["raw_content"]
+        cache.set(f"directory::{source}::{url}", markdown, ttl_seconds=3600)
+
+    tavily = MagicMock()
+    tavily.extract = MagicMock(
+        return_value={"results": [], "failed_results": [{"error": "timeout"}]}
+    )
+    casinos, meta = await get_all_directory_casinos(
+        cache=cache, tavily_client=tavily
+    )
+
+    assert len(casinos) >= 60  # 4 sources still merged
+    assert meta["sources_failed"] == ["covers"]
+    assert meta["warning"] is not None
+    assert "covers" in meta["warning"]
+
+
+async def test_get_all_directory_casinos_raises_when_all_sources_fail(
+    tmp_path: Path,
+) -> None:
+    cache = Cache(db_path=tmp_path / "c.db")  # empty
+    tavily = MagicMock()
+    tavily.extract = MagicMock(
+        return_value={"results": [], "failed_results": [{"error": "timeout"}]}
+    )
+    with pytest.raises(SourceError):
+        await get_all_directory_casinos(cache=cache, tavily_client=tavily)
+
+
 # --- search_web: Tavily /search wrapper ---
 
 
@@ -301,6 +434,50 @@ async def test_get_recent_news_items_caches_per_query_and_window(
         cache=cache, tavily_client=client, query="alpha", days_back=14
     )
     assert client.search.call_count == 3
+
+
+# --- merge_casinos: combine results from multiple sources, dedupe ---
+
+
+def test_merge_casinos_dedupes_by_canonical_key() -> None:
+    a = [
+        Casino(name="Stake.us", states=[], url="https://a/stake"),
+        Casino(name="McLuck", states=[], url="https://a/mcluck"),
+    ]
+    b = [
+        Casino(name="Stake", states=[], url="https://b/stake"),
+        Casino(name="McLuck Casino", states=[], url="https://b/mcluck"),
+        Casino(name="Pulsz", states=[], url="https://b/pulsz"),
+    ]
+    merged = merge_casinos([a, b])
+    keys = sorted(c.canonical_key for c in merged)
+    assert keys == ["mcluck", "pulsz", "stake"]
+
+
+def test_merge_casinos_picks_longest_name_as_display() -> None:
+    """The longest name is usually the most informative ("McLuck Casino" beats "McLuck").
+    We keep that as the displayed name to give the LLM a richer label."""
+    casinos = [
+        Casino(name="McLuck", states=[], url=None),
+        Casino(name="McLuck Casino", states=[], url=None),
+    ]
+    merged = merge_casinos([casinos])
+    assert len(merged) == 1
+    assert merged[0].name == "McLuck Casino"
+
+
+def test_merge_casinos_unions_states() -> None:
+    a = [Casino(name="X", states=["TX"], url=None)]
+    b = [Casino(name="X", states=["FL", "TX"], url=None)]
+    merged = merge_casinos([a, b])
+    assert sorted(merged[0].states) == ["FL", "TX"]
+
+
+def test_merge_casinos_keeps_first_non_null_url() -> None:
+    a = [Casino(name="X", states=[], url=None)]
+    b = [Casino(name="X", states=[], url="https://b/x")]
+    merged = merge_casinos([a, b])
+    assert merged[0].url == "https://b/x"
 
 
 async def test_get_recent_news_items_stale_fallback(
