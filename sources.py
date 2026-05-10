@@ -60,12 +60,17 @@ _COVERS_LINK_RE = re.compile(
     r"\[(?P<name>[^\]]+)\]"
     r"\(https://www\.covers\.com/casino/bonuses/(?P<slug>[a-z0-9\-]+)\)"
 )
-# Suffixes on covers slugs that always indicate the linked page is a real-money
-# sportsbook/casino, not a sweepstakes casino. Filter aggressively.
+# Slug patterns that indicate either a real-money brand (not sweeps) or a
+# sub-page of an already-listed casino (referral codes, monthly bonus pages).
 _COVERS_NON_SWEEPS_SLUG_PATTERNS = (
+    # Real-money sportsbook/casino brands.
     re.compile(r"-(casino|sportsbook|sports)-promo$"),
     re.compile(r"-(casino|sportsbook|sports)-bonus$"),
     re.compile(r"-(casino|sportsbook|sports)-(promo|bonus)-code$"),
+    # Sub-pages of brands we already capture via a cleaner slug.
+    re.compile(r"-referral-code$"),
+    re.compile(r"-(monthly|weekly|daily)(-bonus|-promo)?$"),
+    re.compile(r"-free-(spins|coins)$"),
 )
 _COVERS_NON_CASINO_SLUGS = {"no-deposit"}
 
@@ -82,8 +87,14 @@ _DEADSPIN_REVIEW_RE = re.compile(
 _TOPSWEEPS_VISIT_RE = re.compile(r"\(/visit/(?:usa/)?(?P<slug>[a-z0-9\-]+)/?\)")
 
 # Marketing-suffix tokens to strip from casino names before storing.
+# Captures things like "Stake.us referral code" → "Stake.us".
 _NAME_TRAILING_NOISE_RE = re.compile(
-    r"\s+(promo\s+code|bonus\s+code|promo|bonus)$",
+    r"\s+("
+    r"referral\s+code|promo\s+code|bonus\s+code|"
+    r"monthly\s+bonus|weekly\s+bonus|daily\s+bonus|"
+    r"free\s+(spins|coins)|"
+    r"promo|bonus"
+    r")$",
     re.IGNORECASE,
 )
 

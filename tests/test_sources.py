@@ -77,6 +77,36 @@ def test_parse_directory_unknown_source_raises() -> None:
         parse_directory("any markdown", source="bogus")
 
 
+def test_parse_covers_filters_known_subpage_leaks() -> None:
+    """Regression: the live merged list previously surfaced 'Stake monthly',
+    'McLuck referral code', and 'Stake.us referral code' as separate casinos.
+    These are sub-pages of brands already in the directory."""
+    casinos = parse_directory(_markdown("covers_directory"), source="covers")
+    names = {c.name.lower() for c in casinos}
+    for bad in {"stake monthly", "mcluck referral code", "stake.us referral code"}:
+        assert bad not in names, f"sub-page leak {bad!r} not filtered"
+
+
+def test_merged_directory_dedupes_modo_and_myprize() -> None:
+    """Regression: 'Modo.us' + 'Modo.us Casino' and 'MyPrize.US' + 'MyPrize.US
+    Casino' should each collapse to one entry after canonical_key fix."""
+    sources = [
+        ("legalsportsreport_directory", "legalsportsreport"),
+        ("covers_directory", "covers"),
+        ("next_directory", "next"),
+        ("deadspin_directory", "deadspin"),
+        ("topsweepstakescasinos_directory", "topsweepstakescasinos"),
+    ]
+    per_source = [
+        parse_directory(_markdown(fixture), source=src) for fixture, src in sources
+    ]
+    merged = merge_casinos(per_source)
+    keys = [c.canonical_key for c in merged]
+    assert keys.count("modo") <= 1
+    assert keys.count("myprize") <= 1
+    assert keys.count("sixty6") <= 1
+
+
 def test_parse_directory_returns_at_least_thirty_casinos(lsr_markdown: str) -> None:
     casinos = parse_directory(lsr_markdown, source="legalsportsreport")
     assert len(casinos) >= 30

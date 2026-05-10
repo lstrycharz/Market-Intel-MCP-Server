@@ -32,6 +32,15 @@ def test_casino_canonical_key_matches_across_punctuation_and_spacing() -> None:
         ("Crown Coins", "crowncoins"),
         ("CrownCoinsCasino", "crowncoins"),
         ("Sidepot.us", "sidepot"),
+        # Bug fix: TLD followed by " Casino" must still dedupe.
+        ("Modo.us", "modo"),
+        ("Modo.us Casino", "modo"),
+        ("MyPrize.US", "myprize"),
+        ("MyPrize.US Casino", "myprize"),
+        ("LuckyBird.io", "luckybird"),
+        # "Social Casino" is the same brand as "Casino" — strip both.
+        ("Sixty6 Casino", "sixty6"),
+        ("Sixty6 Social Casino", "sixty6"),
     ]
     for raw, expected in examples:
         actual = Casino(name=raw, states=[], url=None).canonical_key
