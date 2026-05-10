@@ -1,101 +1,83 @@
-# Submitting MktIntelMCP to public MCP registries
+# Submitting Market Intel MCP Server to public MCP registries
 
-Once this repo is pushed to GitHub, the registries below are the highest-leverage
-places to list the server for visibility. None of them require a binary —
-they're directory listings that point at the GitHub repo and the live URL.
+Below are the major MCP registries / lists where this project can be listed
+for visibility. They split into two groups based on whether they require a
+live, hosted URL.
 
-## Prerequisites
+## Group A — repo-link lists (no live URL needed)
 
-- This repo pushed to GitHub at a public URL (e.g.
-  `https://github.com/<your-user>/MktIntelMCP`)
-- The live deployment URL (already running at
-  `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`)
-- A short one-line description (~120 chars) that fits the registry format:
+These are curated GitHub README directories. They link to your repo and
+expect users to deploy their own copy. Perfect fit since this project's
+README is set up for self-hosting.
 
-  > **Market intelligence for US sweepstakes casinos: 100+ casino directory,
-  > state legality, current promos, recent regulatory news, and comparisons.**
-
-## Pushing the repo to GitHub (one-time)
-
-```bash
-# Create a new GitHub repo via the web UI (https://github.com/new) named
-# MktIntelMCP. Don't initialize it with README/LICENSE — we already have those.
-
-# Then add the remote and push:
-git remote add origin https://github.com/<your-user>/MktIntelMCP.git
-git branch -M main
-git push -u origin main
-```
-
-## Registry 1: awesome-mcp-servers (most active community list)
+### awesome-mcp-servers (most active community list)
 
 Repo: https://github.com/punkpeye/awesome-mcp-servers
 
-This is a curated README list. Submit via Pull Request.
-
 **Steps:**
 
-1. Fork the repo.
-2. Find the right section in `README.md`. Likely candidates:
-   - `### 🔍 Research and Data` — best fit, mixes scraping + search tools
+1. Fork the repo on GitHub.
+2. Find the right section in `README.md`. Best candidates:
+   - `### 🔍 Research and Data` — fits this project (scraping + search)
    - `### 🎮 Gaming` — only if a gaming category exists when you check
 3. Add an alphabetically-sorted entry following the existing format. Example:
 
    ```markdown
-   - [<your-user>/MktIntelMCP](https://github.com/<your-user>/MktIntelMCP) 🌐 ☁️ - Market intelligence for US sweepstakes casinos: 100+ casino directory, state legality, current promos, recent regulatory news, and comparisons.
+   - [lstrycharz/Market-Intel-MCP-Server](https://github.com/lstrycharz/Market-Intel-MCP-Server) 🐍 - Market intelligence for US sweepstakes casinos: 100+ casino directory, state legality, current promos, recent regulatory news, and side-by-side comparisons. Self-host with a free Tavily key.
    ```
 
-   Icons used in that repo:
-   - 🌐 = remote/HTTP server
-   - ☁️ = cloud-hosted (we run on Modal)
-   - 🐍 = Python implementation (also valid)
+   Common icons used in that repo:
+   - 🐍 = Python
+   - 🏠 = self-hosted (use this — there's no shared public URL)
+   - ☁️ = cloud-hosted (skip — only relevant if you're running a public URL)
 
-4. Open the PR with a short description: "Add MktIntelMCP - sweepstakes
-   casino market intelligence MCP server. Live at <URL>."
+4. Open the PR with a short description: "Add Market-Intel-MCP-Server — a
+   self-hosted MCP server for sweepstakes casino market intel."
 
-## Registry 2: Smithery (proper MCP server registry)
+### Glama / mcpservers.org / similar GitHub-based lists
+
+Same pattern: fork, add an entry, PR. Search GitHub for "awesome mcp" and
+contribute to ones whose curation policy allows self-hosted servers.
+
+---
+
+## Group B — live-server registries (require a hosted URL)
+
+Skip these unless you're keeping a public Modal deployment running. They
+index live instances and surface their tool list — they need to be able to
+hit the URL.
+
+If you do choose to publish a public URL (Path B in the README), come back to
+this section. **Be aware that anyone calling your URL spends your Tavily
+quota and Modal compute.** Set spend alerts before listing.
+
+### Smithery
 
 URL: https://smithery.ai
 
-Smithery has a submission flow on the site. Connect with GitHub, point at the
-repo, and follow their prompts. They auto-extract the tool list from the
-running server.
+On-site submission flow. Connect with GitHub, point at the repo + live URL,
+follow prompts.
 
-Required:
-- Public repo
-- Live MCP endpoint
-- README (already have)
-- LICENSE (already have)
-
-## Registry 3: MCP.so
+### MCP.so
 
 URL: https://mcp.so
 
-Community registry. Submission flow on-site. Same inputs as Smithery.
+Community registry. Submission flow on-site.
 
-## Registry 4: Anthropic MCP Registry
+### Anthropic MCP Registry
 
-URL: https://modelcontextprotocol.io (look under "Servers" or "Registry"
-links — Anthropic launched an official registry in late 2025)
+URL: https://modelcontextprotocol.io
 
-Follow the on-site submission flow. They favor servers with:
-- Public source
-- Documented tool descriptions (we have these)
-- Working live deployment
+Official registry. Favors servers with public source, documented tool
+descriptions (we have these), and a working live deployment.
 
-## Order to submit
+---
 
-Recommend doing them in this order:
+## Recommended order
 
-1. **awesome-mcp-servers PR** — opens fastest, drives most early traffic
-2. **Smithery** — gives a proper registry presence with stats
-3. **MCP.so** — additional discoverability
-4. **Anthropic MCP Registry** — official, slowest-moving but most authoritative
+If you're not running a public URL: just submit to **awesome-mcp-servers**.
+That's enough for portfolio / discoverability and avoids the cost
+exposure.
 
-## After listing
-
-- Watch for issues / PRs on the GitHub repo. The most common request will
-  be to add another data source or another casino. Easy contributions
-  to merge.
-- If a Tavily quota issue ever shows up live (`warning: stale data,
-  search quota exceeded`), upgrade the free tier or rotate the key.
+If you decide to host a public URL later: do that, set Modal spend alerts,
+then submit to Smithery → MCP.so → Anthropic Registry in that order.

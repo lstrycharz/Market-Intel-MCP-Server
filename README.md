@@ -1,6 +1,6 @@
 # Market Intel MCP Server
 
-**What it is, in one sentence:** a free service that gives AI assistants like
+**What it is, in one sentence:** a small server that gives AI assistants like
 Claude up-to-date knowledge about online sweepstakes casinos in the US — so
 when you ask Claude about them, you get current, accurate answers instead of
 "I don't have information past my training date."
@@ -19,8 +19,8 @@ with sources and dates.
 
 It works with any AI tool that supports the **Model Context Protocol** (MCP)
 — Claude Desktop, Claude Code, Cursor, and others. You don't need to know
-what MCP is to use it. You just paste a URL into the AI's settings and it
-"just works."
+what MCP is to use it. You install the server on your own machine (or your
+own cloud account), tell your AI tool how to find it, and that's it.
 
 ## What you can ask once it's connected
 
@@ -41,95 +41,34 @@ The AI gets:
 - Three reference documents (state legality summary, vocabulary glossary,
   and player archetypes) the AI can read for background context
 
-## How to use the public instance — 30 seconds
+## How to set this up — what you'll need
 
-A working copy of this server is already running. You can connect to it
-right now, for free, without setting anything up on your end.
-
-**Public URL to use:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
-
-### Claude Code (terminal)
-
-Run this once at your terminal prompt:
-
-```bash
-claude mcp add --transport http mktintel https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp
-```
-
-Then in any new Claude Code session, ask any of the example questions above.
-Claude will call the tools automatically.
-
-### Claude Desktop (newer versions)
-
-1. Open Claude Desktop, click your profile icon, choose **Settings**.
-2. Find **Connectors** in the sidebar (sometimes called "Integrations").
-3. Click **Add custom connector**.
-4. Fill in:
-   - **Name:** `mktintel`
-   - **URL:** `https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp`
-5. Save. Restart Claude Desktop if asked.
-
-### Claude Desktop (older versions, no Connectors UI)
-
-Open the config file (create it if it doesn't exist):
-- **Mac:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-
-Paste this in. If you already have other servers in the file, merge — don't
-overwrite the whole thing.
-
-```json
-{
-  "mcpServers": {
-    "mktintel": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://lstrycharz--mktintelmcp-mcp-http.modal.run/mcp"
-      ]
-    }
-  }
-}
-```
-
-Quit Claude Desktop completely (Cmd+Q on Mac) and reopen it.
-
-### How to confirm it's connected
-
-In Claude, type `/mcp` (or look for a plug/tools icon in the message area).
-You should see `mktintel` listed with 5 tools connected. Then just ask one
-of the example questions.
-
----
-
-## Want to run your own copy?
-
-You'd want to do this if you want to:
-- Modify the tools or add new ones
-- Use a different cache strategy
-- Run it on your own infrastructure
-- Not depend on someone else's free Tavily quota
-
-### What you'll need
+There is no shared "free public" version. The server is open source and
+designed to be run on your own machine, against your own free-tier API
+account. This keeps it free for everyone and avoids any one person's quota
+getting drained by others.
 
 | | What | Why | Cost |
 |---|---|---|---|
 | 1 | **Python 3.13** (3.12 also works) | To run the server | Free |
-| 2 | **A Tavily API key** | The server uses Tavily to fetch web pages and search the web. Get a free one at [tavily.com](https://tavily.com). | Free up to 1000 searches/month. This server uses ~10% of that with normal use. |
-| 3 | **Somewhere to host it** (optional) | If you only want to use it on your own machine with Claude Desktop, you can skip hosting and run it locally. If you want to expose it to other AI tools or share it, you'll need a host. | Modal has $30/month free credit. The whole thing runs on that. |
-| 4 | **A Modal account** (only if hosting) | Free signup at [modal.com](https://modal.com). | Free tier covers this server. |
+| 2 | **A Tavily API key** | The server uses [Tavily](https://tavily.com) to fetch web pages and search the web. Sign up takes 30 seconds. | Free up to 1000 searches/month. Normal use is well under that with caching. |
+| 3 | **Somewhere to run it** | If you only want to use it on your own machine with Claude Desktop, you don't need anything extra — it runs as a small local process. If you want to share it as a URL, you'll want a host. | Free. See "Two ways to run it" below. |
+| 4 | **A Modal account** *(only if you choose the URL path)* | Free signup at [modal.com](https://modal.com). | Free tier covers this server easily. |
 
 You do **not** need any other API keys or paid services.
+
+---
+
+## Setup, step by step
 
 ### Step 1 — Get the code
 
 ```bash
-git clone https://github.com/<your-user>/Market-Intel-MCP-Server.git
+git clone https://github.com/lstrycharz/Market-Intel-MCP-Server.git
 cd Market-Intel-MCP-Server
 ```
 
-### Step 2 — Set up a Python environment
+### Step 2 — Set up Python
 
 ```bash
 python3.13 -m venv .venv
@@ -146,15 +85,43 @@ Open `.env` in any text editor and paste your Tavily key after `TAVILY_API_KEY=`
 The file is already in `.gitignore`, so your key won't be committed if you
 share your changes.
 
-### Step 4a — Use it locally with Claude Desktop (easiest)
+### Step 4 — Pick how you want to run it
 
-Add this to your Claude Desktop config (paths from the section above), with
-absolute paths to your installation:
+You have two paths. Most people want **Path A**.
+
+---
+
+## Path A — Run it on your own machine (recommended)
+
+Use this if you mainly use Claude Desktop or Claude Code on the same
+computer. The server runs as a local background process when Claude needs
+it. No hosting, no public URL.
+
+### Claude Desktop (newer versions)
+
+1. Open Claude Desktop, click your profile icon, choose **Settings**.
+2. Find **Connectors** in the sidebar (sometimes called "Integrations").
+3. Click **Add custom connector**.
+4. Choose the "stdio" / "command" option (UI varies by version).
+5. **Command:** `/absolute/path/to/Market-Intel-MCP-Server/.venv/bin/python`
+6. **Arguments:** `/absolute/path/to/Market-Intel-MCP-Server/mcp_server.py --transport stdio`
+
+Save and restart Claude Desktop if prompted.
+
+### Claude Desktop (older versions, no Connectors UI)
+
+Open the config file (create it if it doesn't exist):
+
+- **Mac:** `~/Library/Application Support/Claude/claude_desktop_config.json`
+- **Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
+
+Paste this in. Use absolute paths to your installation. If you already have
+other servers in the file, merge — don't overwrite.
 
 ```json
 {
   "mcpServers": {
-    "mktintel-local": {
+    "mktintel": {
       "command": "/absolute/path/to/Market-Intel-MCP-Server/.venv/bin/python",
       "args": [
         "/absolute/path/to/Market-Intel-MCP-Server/mcp_server.py",
@@ -166,12 +133,35 @@ absolute paths to your installation:
 }
 ```
 
-Restart Claude Desktop. Done.
+Quit Claude Desktop completely (Cmd+Q on Mac) and reopen it.
 
-### Step 4b — Deploy it as a public URL (optional)
+### Claude Code (terminal)
 
-Use this path if you want to share your instance, or if your AI tool needs an
-HTTP URL instead of a local process.
+Run the server in HTTP mode in one terminal:
+
+```bash
+.venv/bin/python mcp_server.py --transport http
+```
+
+Then in another terminal, register it:
+
+```bash
+claude mcp add --transport http mktintel http://127.0.0.1:8000/mcp
+```
+
+### How to confirm it's connected
+
+In Claude, type `/mcp` (or look for a plug/tools icon in the message area).
+You should see `mktintel` listed with 5 tools connected. Then ask one of the
+example questions above.
+
+---
+
+## Path B — Deploy it as a public URL on Modal
+
+Use this if you want to share it as a URL with multiple AI tools, give it to
+a teammate, or use a cloud-hosted MCP client. Costs are still ~$0 with
+[Modal](https://modal.com)'s free tier.
 
 ```bash
 # Authenticate with Modal (one-time, opens a browser)
@@ -185,8 +175,14 @@ HTTP URL instead of a local process.
 ```
 
 You'll get back a public HTTPS URL like
-`https://<your-user>--mktintelmcp-mcp-http.modal.run`. Use it in place of
-the public URL above in any of the Claude Desktop / Claude Code setup steps.
+`https://<your-user>--mktintelmcp-mcp-http.modal.run`. Use it anywhere a
+remote MCP server URL is accepted.
+
+> **Heads-up about quota.** Whoever calls your URL spends *your* Tavily
+> credits and Modal compute. The cache absorbs most repeat calls, but a
+> popular launch or a bad actor can exhaust your free tier in a day. Set a
+> Modal spend alert and watch your Tavily dashboard if you publish the URL
+> widely. To stop the deployed instance later, run `modal app stop mktintelmcp`.
 
 ### Run the tests
 
@@ -227,10 +223,6 @@ whole surface — each module is intentionally small and readable end to end.
 Fully restart the client. Closing the window isn't enough on macOS — use
 Cmd+Q.
 
-**Tools are listed but the first call takes a few seconds.**
-The host container scales to zero when idle. First call wakes it up
-(~1–2 seconds). Subsequent calls are fast.
-
 **`get_casino_promotions` says it doesn't recognize my casino.**
 The directory has 100+ casinos but isn't exhaustive. The tool returns
 fuzzy-matched suggestions when it can't find an exact match; pick the
@@ -239,6 +231,11 @@ closest one, or call `list_sweeps_casinos` to browse.
 **Results show `warning: data is N hours old, source unavailable`.**
 A data source is down. The cache fallback kept the tool working rather
 than erroring. Retry later for fresh data.
+
+**Results show `warning: search quota exceeded`.**
+Your Tavily free tier is used up for the month. The tool keeps working
+with cached data; new queries return stale results until the next monthly
+reset, or until you upgrade Tavily.
 
 ## License
 
